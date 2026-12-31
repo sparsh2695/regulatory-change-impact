@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project-specific
+# Raw eCFR API cache: fully regenerable from a free public API, fetch-dated, never edited.
+# Committing it would bloat the repo with regenerable data (see docs/PLAN.md decisions log).
+/data/raw/
+.DS_Store
