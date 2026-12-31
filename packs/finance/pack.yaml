@@ -1,0 +1,43 @@
+# Pack 1 — Finance (Reg Z, 12 CFR part 1026).
+#
+# Milestone 1 scope: diff fixtures only (regulation side). No `policies`, `applicability`,
+# `evals`, or `context_lookup` yet — see docs/PLAN.md "Schema change log" for when each is
+# added and why.
+#
+# Each amendment below is a real, dated change event verified against the eCFR API during
+# milestone 1 planning (see docs/PLAN.md decisions log for the full verification trail,
+# including the candidates that were considered and rejected).
+id: finance
+name: Credit cards (Reg Z)
+amendments:
+  - id: regz-late-fee-adjustment-2019
+    regulation: regz
+    source: ecfr
+    title: 12
+    part: 1026
+    sections: ["1026.52"]
+    compare_dates: { old: "2018-08-27", new: "2019-01-01" }
+    # CFPB's annual CPI safe-harbor adjustment (83 FR 43505). Clean, isolated diff:
+    # (b)(1)(ii)(A) $27 -> $28, (B) $38 -> $39. Nothing else in the section changes.
+
+  - id: regz-late-fee-adjustment-2022
+    regulation: regz
+    source: ecfr
+    title: 12
+    part: 1026
+    sections: ["1026.52"]
+    compare_dates: { old: "2021-11-02", new: "2022-01-01" }
+    # Same CPI mechanism, next cycle (86 FR 60360): (A) $29 -> $30, (B) $40 -> $41.
+    # Also carries two unrelated hyphen -> em-dash edits in (a)(1) and (2)(i) headers —
+    # a built-in punctuation-only decoy for evals (should not be flagged as substantive).
+
+  - id: regz-libor-transition
+    regulation: regz
+    source: ecfr
+    title: 12
+    part: 1026
+    sections: ["1026.55"]
+    compare_dates: { old: "2021-12-08", new: "2022-04-01" }
+    # CFPB's LIBOR transition rule: adds (b)(7), a new index-replacement/LIBOR-transition
+    # exception (~2.5k chars, 2 new paragraphs). Also carries a hyphen -> em-dash edit in
+    # (c)(1) — another punctuation-only decoy, kept deliberately per project decision.
