@@ -51,6 +51,23 @@ Course status: [done] = completed, [new] = not yet taken.
 - Pack YAML: schema derived from engine needs, approved in plan mode; the CLAUDE.md sketch is shape only. Values come from real data; compare dates chosen from eCFR version history by me.
 - v1 is a workflow; the MCP server is the agent layer (Claude orchestrates the tools).
 - Later agent steps, each bounded and logged: ambiguous-change investigation, pack builder (drafts pack.yaml for human review), v2 monitoring of sources without APIs.
+- **Milestone 1 compare_dates** (chosen from real eCFR version history, candidates shown before picking): `regz-late-fee-adjustment-2019` (§1026.52, 2018-08-27 → 2019-01-01, CPI safe-harbor bump $27→$28/$38→$39, 83 FR 43505 — cleanest isolated diff, nothing else changes), `regz-late-fee-adjustment-2022` (§1026.52, 2021-11-02 → 2022-01-01, $29→$30/$40→$41, 86 FR 60360 — same CPI mechanism, plus 2 hyphen→em-dash decoys kept deliberately for evals), `regz-libor-transition` (§1026.55, 2021-12-08 → 2022-04-01, adds (b)(7) LIBOR index-replacement exception, 86 FR 69782 — plus a (c)(1) dash decoy, kept deliberately). The CFPB's 2024 late-fee rule (2024-03-15 → 2024-05-14) was considered and rejected: it was later vacated in court, so it isn't operative law.
+- `amendments[]`, not `regulations[]` (sketch's name): each entry is one real, dated change event, not "the regulation" as a whole — real data showed §1026.52's annual CPI bumps and §1026.55's one-off LIBOR rule land on completely different dates, so one shared `compare_dates` per regulation (as the sketch implied) doesn't hold. Added a `regulation` field (e.g. `regz`) to carry the "which regulation" grouping instead.
+- Amendment ids are permanent once shipped — never renamed or reused, since downstream evals/reports reference them by string. `validate-pack` enforces lowercase-hyphen format (`^[a-z0-9]+(-[a-z0-9]+)*$`) so a bad id can't ship in the first place.
+- `docs/PLAN.md` vs `Docs/PLAN.md`: git's index already tracked this file as lowercase `docs/PLAN.md`; only the on-disk directory casing (from macOS's case-insensitive filesystem) was out of sync. Fixed by renaming the directory on disk, with no git history change needed.
+- `/data/raw/` added to `.gitignore`: the eCFR cache is fully regenerable from a free public API, fetch-dated, never edited — committing it would bloat the repo with regenerable data.
 
 ## Schema change log
-(Record each field added or changed, the milestone that needed it, and why.)
+| Field | Added at | Why |
+|---|---|---|
+| `id`, `name` | M1 | Pack identity; referenced by `list_packs()` and every MCP tool call. |
+| `amendments[].id` | M1 | Stable, permanent id for one diff fixture (CLI selection, cache naming, eval references). |
+| `amendments[].regulation` | M1 | Which regulation this amendment belongs to (e.g. `regz`); separate from `title`/`part` so a pack can span multiple regulations and so `static_file` sources (no CFR title/part) still have a label. |
+| `amendments[].source` | M1 | `ecfr` \| `static_file` — modeled now so Pack 2 (CCPA, a static file) doesn't force a schema change later. Only `ecfr` is implemented in M1. |
+| `amendments[].title`, `.part`, `.sections` | M1 | Build eCFR URLs; sections validated to resolve (non-placeholder) at both dates. |
+| `amendments[].compare_dates.{old,new}` | M1 | Drives the diff; validated against `/versions` so dates are real amendment events. |
+| `policies[]` | deferred to M2 | No policy loader yet in M1. |
+| `applicability` | deferred to M3 | No mapping/judging step reads it yet. |
+| `amendments[].fr_citation` | planned for M3 | Outputs start citing sources then (e.g. "86 FR 69782, Dec. 8, 2021"); would sit unused if added now. |
+| `evals` | deferred to M5 | No eval harness yet. |
+| `context_lookup` | deferred (off by default, unbuilt) | Optional feature per CLAUDE.md; add fields only when built. |
