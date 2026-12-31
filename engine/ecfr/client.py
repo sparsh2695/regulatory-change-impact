@@ -29,6 +29,12 @@ class EcfrNotFoundError(Exception):
     """Raised when the eCFR API has no matching content (HTTP 404) for a request."""
 
 
+class EcfrUnavailableError(Exception):
+    """Raised on a network error, timeout, or HTTP 5xx — eCFR didn't answer, so we genuinely
+    don't know whether the content exists. Distinct from EcfrNotFoundError's "it answered: no".
+    """
+
+
 class EcfrClient:
     """Read-through cache in front of the eCFR versioner API."""
 
@@ -74,6 +80,22 @@ class EcfrClient:
             )
         )
 
+    # ---- request helper --------------------------------------------------
+
+    def _get(self, path: str, params: dict | None = None) -> httpx.Response:
+        """GET with eCFR-specific error translation: network/timeout/5xx -> EcfrUnavailableError.
+
+        A 404 is left to the caller (it means different things at different endpoints: an empty
+        result for /versions, a real "not found" for /full).
+        """
+        try:
+            resp = self._client.get(path, params=params)
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            raise EcfrUnavailableError(f"network error calling eCFR {path}: {e}") from e
+        if resp.status_code >= 500:
+            raise EcfrUnavailableError(f"eCFR returned HTTP {resp.status_code} for {path}")
+        return resp
+
     # ---- endpoints --------------------------------------------------------
 
     def get_titles(self, *, force_refresh: bool = False) -> dict:
@@ -83,19 +105,23 @@ class EcfrClient:
             cached = self._read_cached(raw_path)
             if cached is not None:
                 return json.loads(cached)
-        resp = self._client.get("/titles.json")
+        resp = self._get("/titles.json")
         resp.raise_for_status()
         self._write_cache(raw_path, resp.text, str(resp.request.url))
         return json.loads(resp.text)
 
     def get_versions(self, title: int, part: int, *, force_refresh: bool = False) -> dict:
-        """GET /versions/title-{title}.json?part={part} — amendment history for a part."""
+        """GET /versions/title-{title}.json?part={part} — amendment history for a part.
+
+        A part with no content returns HTTP 200 with an empty ``content_versions`` list, not
+        a 404 — confirmed live against the real API. Callers check for that themselves.
+        """
         raw_path = self.cache_dir / "versions" / f"title-{title}_part-{part}.json"
         if not force_refresh:
             cached = self._read_cached(raw_path)
             if cached is not None:
                 return json.loads(cached)
-        resp = self._client.get(f"/versions/title-{title}.json", params={"part": part})
+        resp = self._get(f"/versions/title-{title}.json", params={"part": part})
         resp.raise_for_status()
         self._write_cache(raw_path, resp.text, str(resp.request.url))
         return json.loads(resp.text)
@@ -124,7 +150,7 @@ class EcfrClient:
             cached = self._read_cached(raw_path)
             if cached is not None:
                 return cached
-        resp = self._client.get(
+        resp = self._get(
             f"/full/{on_date}/title-{title}.xml", params={"part": part, "section": section}
         )
         if resp.status_code == 404:

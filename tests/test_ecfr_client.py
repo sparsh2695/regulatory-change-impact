@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from engine.ecfr.client import EcfrClient, EcfrNotFoundError
+from engine.ecfr.client import EcfrClient, EcfrNotFoundError, EcfrUnavailableError
 
 
 def _mock_transport(call_counter: list[int]) -> httpx.MockTransport:
@@ -71,6 +71,24 @@ def test_get_section_text_404_raises_not_found(tmp_path):
 
     with pytest.raises(EcfrNotFoundError):
         client.get_section_text(title=12, part=1026, section="9999.99", on_date="2019-01-01")
+
+
+def test_5xx_raises_unavailable_not_http_status_error(tmp_path):
+    client = EcfrClient(
+        cache_dir=tmp_path,
+        transport=httpx.MockTransport(lambda r: httpx.Response(503, text="upstream error")),
+    )
+    with pytest.raises(EcfrUnavailableError):
+        client.get_titles()
+
+
+def test_connection_error_raises_unavailable(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    client = EcfrClient(cache_dir=tmp_path, transport=httpx.MockTransport(handler))
+    with pytest.raises(EcfrUnavailableError):
+        client.get_titles()
 
     # A 404 is never cached as if it were content.
     assert not (tmp_path / "full" / "title-12_part-1026_section-9999.99_date-2019-01-01.xml").exists()
