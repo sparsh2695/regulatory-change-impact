@@ -166,7 +166,8 @@ def test_section_404_fails(tmp_path):
     assert "404" not in issue
 
 
-def test_ecfr_unavailable_reported_plainly(tmp_path):
+def test_ecfr_unavailable_reported_plainly(tmp_path, monkeypatch):
+    monkeypatch.setattr("engine.ecfr.client.time.sleep", lambda _seconds: None)
     client = _make_client(tmp_path, section_texts={("1026.52", "2019-01-01"): 503})
     result = validate_pack(_pack(), client)
     assert not result.ok

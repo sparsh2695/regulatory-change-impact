@@ -13,6 +13,7 @@ isn't a problem here.
 from __future__ import annotations
 
 import json
+import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -23,6 +24,17 @@ ECFR_BASE = "https://www.ecfr.gov/api/versioner/v1"
 # project-identifying User-Agent is enough to be a polite API client.
 USER_AGENT = "regulatory-change-impact/0.1 (demo research tool; not legal advice)"
 DEFAULT_CACHE_DIR = Path("data/raw/ecfr")
+
+_MAX_RETRIES = 2
+_BACKOFF_BASE_SECONDS = 2.0
+
+
+def _retry_delay_seconds(resp: httpx.Response, attempt: int) -> float:
+    """Honor a numeric Retry-After header if the server sent one, else exponential backoff."""
+    retry_after = resp.headers.get("Retry-After")
+    if retry_after is not None and retry_after.isdigit():
+        return float(retry_after)
+    return _BACKOFF_BASE_SECONDS * (2**attempt)
 
 
 class EcfrNotFoundError(Exception):
@@ -83,18 +95,31 @@ class EcfrClient:
     # ---- request helper --------------------------------------------------
 
     def _get(self, path: str, params: dict | None = None) -> httpx.Response:
-        """GET with eCFR-specific error translation: network/timeout/5xx -> EcfrUnavailableError.
+        """GET with eCFR-specific error translation and bounded retry.
 
         A 404 is left to the caller (it means different things at different endpoints: an empty
-        result for /versions, a real "not found" for /full).
+        result for /versions, a real "not found" for /full). A 429 (rate limited) or 5xx gets up
+        to _MAX_RETRIES retries, honoring Retry-After if the server sends one, before giving up
+        as EcfrUnavailableError — eCFR documents no rate limit numbers, but a request to a
+        sibling federalregister.gov page redirected to a bot-mitigation gate during development,
+        so treating 429 as a real, expected case (not an unhandled crash) matters here.
         """
-        try:
-            resp = self._client.get(path, params=params)
-        except (httpx.TimeoutException, httpx.TransportError) as e:
-            raise EcfrUnavailableError(f"network error calling eCFR {path}: {e}") from e
-        if resp.status_code >= 500:
-            raise EcfrUnavailableError(f"eCFR returned HTTP {resp.status_code} for {path}")
-        return resp
+        attempt = 0
+        while True:
+            try:
+                resp = self._client.get(path, params=params)
+            except (httpx.TimeoutException, httpx.TransportError) as e:
+                raise EcfrUnavailableError(f"network error calling eCFR {path}: {e}") from e
+            throttled = resp.status_code == 429 or resp.status_code >= 500
+            if not throttled:
+                return resp
+            if attempt >= _MAX_RETRIES:
+                reason = "rate-limited (HTTP 429)" if resp.status_code == 429 else f"HTTP {resp.status_code}"
+                raise EcfrUnavailableError(
+                    f"eCFR {reason} for {path} after {attempt + 1} attempt(s)"
+                )
+            time.sleep(_retry_delay_seconds(resp, attempt))
+            attempt += 1
 
     # ---- endpoints --------------------------------------------------------
 

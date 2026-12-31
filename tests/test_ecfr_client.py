@@ -73,7 +73,8 @@ def test_get_section_text_404_raises_not_found(tmp_path):
         client.get_section_text(title=12, part=1026, section="9999.99", on_date="2019-01-01")
 
 
-def test_5xx_raises_unavailable_not_http_status_error(tmp_path):
+def test_5xx_raises_unavailable_not_http_status_error(tmp_path, monkeypatch):
+    monkeypatch.setattr("engine.ecfr.client.time.sleep", lambda _seconds: None)
     client = EcfrClient(
         cache_dir=tmp_path,
         transport=httpx.MockTransport(lambda r: httpx.Response(503, text="upstream error")),
@@ -89,6 +90,59 @@ def test_connection_error_raises_unavailable(tmp_path):
     client = EcfrClient(cache_dir=tmp_path, transport=httpx.MockTransport(handler))
     with pytest.raises(EcfrUnavailableError):
         client.get_titles()
+
+
+def test_429_retries_then_succeeds(tmp_path, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr("engine.ecfr.client.time.sleep", sleeps.append)
+    calls = [0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls[0] += 1
+        if calls[0] == 1:
+            return httpx.Response(429, text="slow down")
+        return httpx.Response(200, json={"titles": [{"number": 12}]})
+
+    client = EcfrClient(cache_dir=tmp_path, transport=httpx.MockTransport(handler))
+    result = client.get_titles()
+
+    assert result == {"titles": [{"number": 12}]}
+    assert calls[0] == 2
+    assert len(sleeps) == 1
+
+
+def test_429_exhausts_retries_then_raises_unavailable(tmp_path, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr("engine.ecfr.client.time.sleep", sleeps.append)
+    calls = [0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls[0] += 1
+        return httpx.Response(429, text="slow down")
+
+    client = EcfrClient(cache_dir=tmp_path, transport=httpx.MockTransport(handler))
+    with pytest.raises(EcfrUnavailableError, match="rate-limited"):
+        client.get_titles()
+
+    assert calls[0] == 3  # initial attempt + 2 retries, never retries forever
+    assert len(sleeps) == 2
+
+
+def test_retry_after_header_is_honored(tmp_path, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr("engine.ecfr.client.time.sleep", sleeps.append)
+    calls = [0]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls[0] += 1
+        if calls[0] == 1:
+            return httpx.Response(429, headers={"Retry-After": "5"}, text="slow down")
+        return httpx.Response(200, json={"titles": []})
+
+    client = EcfrClient(cache_dir=tmp_path, transport=httpx.MockTransport(handler))
+    client.get_titles()
+
+    assert sleeps == [5.0]
 
     # A 404 is never cached as if it were content.
     assert not (tmp_path / "full" / "title-12_part-1026_section-9999.99_date-2019-01-01.xml").exists()
